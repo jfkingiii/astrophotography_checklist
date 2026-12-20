@@ -70,8 +70,8 @@ function renderHome(){
  const count=s.steps.filter(x=>x.completedAt).length;
  const step=s.steps[s.index];
  app.innerHTML=`<div class="card"><div class="row"><strong>${escapeHtml(s.profile)} · ${escapeHtml(s.procedure)}</strong><span class="muted">${count} of ${s.steps.length} completed</span></div><progress value="${count}" max="${s.steps.length}"></progress>
- ${step?`<div class="step"><div class="muted">STEP ${s.index+1} OF ${s.steps.length}</div><h1>${escapeHtml(step.title)}</h1><p>${escapeHtml(step.description)}</p>${step.completedAt?`<p class="muted">Completed ${date(step.completedAt)}</p>`:""}</div><button class="primary big" data-action="complete">✓ OK — Completed</button><div class="row"><button data-action="back" ${s.index===0?"disabled":""}>Back</button><button data-action="toggle-list">${showList?"Hide checklist":"View checklist"}</button></div>`:`<div class="step"><h1>Checklist complete</h1><p>All steps acknowledged.</p></div><label>Session notes<textarea id="session-notes"></textarea></label><button class="primary big" data-action="finish">Save session</button><button data-action="back">Back</button>`}
- ${showList?`<ol>${s.steps.map((x,i)=>`<li class="${x.completedAt?"completed":i===s.index?"current":""}">${escapeHtml(x.title)}</li>`).join("")}</ol>`:""}</div><button class="quiet" data-action="cancel">End session early</button><p class="muted">Progress is saved on this device after every step.</p>`;
+ ${step?`<div class="step"><div class="muted">STEP ${s.index+1} OF ${s.steps.length}</div><h1>${escapeHtml(step.title)}</h1><p>${escapeHtml(step.description)}</p>${step.completedAt?`<p class="muted">Completed ${date(step.completedAt)}</p>`:""}</div><button class="primary big" data-action="complete">${step.completedAt?"✓ Completed — Continue":"OK — Completed"}</button><div class="row"><button data-action="back" ${s.index===0?"disabled":""}>Back</button><button data-action="toggle-list">${showList?"Hide checklist":"View checklist"}</button></div>`:`<div class="step"><h1>Checklist complete</h1><p>All steps acknowledged.</p></div><label>Session notes<textarea id="session-notes"></textarea></label><button class="primary big" data-action="finish">Save session</button><button data-action="back">Back</button>`}
+ ${showList?`<ol>${s.steps.map((x,i)=>`<li class="${x.completedAt?"completed":i===s.index?"current":""}">${escapeHtml(x.title)}</li>`).join("")}</ol>`:""}</div><div class="row"><button class="quiet" data-action="restart">Start Over</button><button class="quiet" data-action="cancel">End session early</button></div><p class="muted">Progress is saved on this device after every step.</p>`;
 }
 function renderEditor(){
  const list=state.profiles[profileIndex][procedure];
@@ -120,10 +120,17 @@ app.addEventListener("click",e=>{
  case "start":
   if(!list.length||list.some(x=>!x.title.trim())){alert("Add a title for every checklist step before starting.");return;}
   state.active={profile:state.profiles[profileIndex].name,procedure,startedAt:new Date().toISOString(),index:0,steps:list.map(x=>({...x,completedAt:null}))};break;
- case "complete":s.steps[s.index].completedAt=new Date().toISOString();s.index++;break;
+ case "complete":if(!s.steps[s.index].completedAt)s.steps[s.index].completedAt=new Date().toISOString();s.index++;break;
  case "back":if(s.index>0)s.index--;break;
  case "toggle-list":showList=!showList;break;
  case "finish":finish(document.querySelector("#session-notes").value);return;
+ case "restart":
+  if(!confirm("Start over from step 1? Current session progress will be cleared."))return;
+  s.index=0;
+  s.startedAt=new Date().toISOString();
+  s.steps.forEach(step=>{step.completedAt=null;});
+  showList=false;
+  break;
  case "cancel":if(confirm("End this session and save its partial progress to history?"))finish("Session ended early.");return;
  case "add":list.push({title:"New step",description:""});break;
  case "remove":if(confirm("Delete this step?"))list.splice(i,1);break;
