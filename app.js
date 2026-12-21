@@ -13,7 +13,7 @@ const startup = [
  ["Focusing","Choose whether to focus in NINA or SharpCap."],
  ["Turn on dew heater","Check power and controller settings."],
  ["Check camera cooling","Verify the target temperature is reached."],
- ["Check polar alignment","Verify alignment before imaging."],
+ ["Polar Align with NINA TPPA","Run NINA Three Point Polar Alignment (TPPA) and confirm the alignment result."],
  ["Start PHD2","Connect guiding equipment."],
  ["Check guiding calibration","Confirm suitable calibration and active guiding."],
  ["Check target and framing","Confirm target, rotation and framing."],
@@ -54,7 +54,7 @@ const shutdown = [
 ];
 function steps(items){return items.map(([title,description])=>title==="Focusing"?{title,description,kind:"focus"}:{title,description});}
 function defaults(){
- return {profiles:["Stellarvue","Takahashi","C8"].map(name=>({name,startup:steps(startup),shutdown:steps(shutdown)})),active:null,history:[],night:false,procedureVersion:4};
+ return {profiles:["Stellarvue","Takahashi","C8"].map(name=>({name,startup:steps(startup),shutdown:steps(shutdown)})),active:null,history:[],night:false,procedureVersion:5};
 }
 let state;
 try{state=JSON.parse(localStorage.getItem(STORAGE)) || defaults();}
@@ -120,11 +120,23 @@ function updateFocusingProcedure(data){
  data.procedureVersion=4;
  return true;
 }
+function updatePolarAlignment(data){
+ if(data.procedureVersion>=5)return false;
+ const [title,description]=startup.find(([title])=>title==="Polar Align with NINA TPPA");
+ function updateList(list){
+  list.filter(step=>step.title==="Check polar alignment").forEach(step=>{step.title=title;step.description=description;});
+ }
+ data.profiles.forEach(profile=>updateList(profile.startup));
+ if(data.active?.procedure==="startup")updateList(data.active.steps);
+ data.procedureVersion=5;
+ return true;
+}
 function migrateProcedures(data){
  const sequenceChanged=updateStartupSequence(data);
  const ninaChanged=updateNinaInstruction(data);
  const focusingChanged=updateFocusingProcedure(data);
- return sequenceChanged||ninaChanged||focusingChanged;
+ const polarAlignmentChanged=updatePolarAlignment(data);
+ return sequenceChanged||ninaChanged||focusingChanged||polarAlignmentChanged;
 }
 if(migrateProcedures(state))save();
 let view="home", profileIndex=0, procedure="startup", showList=false;
