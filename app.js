@@ -14,8 +14,9 @@ const startup = [
  ["Turn on dew heater","Check power and controller settings."],
  ["Check camera cooling","Verify the target temperature is reached."],
  ["Polar Align with NINA TPPA","Run NINA Three Point Polar Alignment (TPPA) and confirm the alignment result."],
- ["Start PHD2","Connect guiding equipment."],
- ["Check guiding calibration","Confirm suitable calibration and active guiding."],
+ ["Run PHD2 Calibration Assistant","Open PHD2, connect guiding equipment if needed, and run Calibration Assistant."],
+ ["Run Guiding Assistant","Run PHD2 Guiding Assistant and review its results."],
+ ["Run Calibration Assistant again","Run PHD2 Calibration Assistant again after Guiding Assistant. Confirm calibration completes."],
  ["Check target and framing","Confirm target, rotation and framing."],
  ["Check imaging sequence","Review exposure, filter, count and sequence settings."],
  ["Check meridian flip","Verify the planned flip and cable clearance."],
@@ -54,7 +55,7 @@ const shutdown = [
 ];
 function steps(items){return items.map(([title,description])=>title==="Focusing"?{title,description,kind:"focus"}:{title,description});}
 function defaults(){
- return {profiles:["Stellarvue","Takahashi","C8"].map(name=>({name,startup:steps(startup),shutdown:steps(shutdown)})),active:null,history:[],night:false,procedureVersion:5};
+ return {profiles:["Stellarvue","Takahashi","C8"].map(name=>({name,startup:steps(startup),shutdown:steps(shutdown)})),active:null,history:[],night:false,procedureVersion:6};
 }
 let state;
 try{state=JSON.parse(localStorage.getItem(STORAGE)) || defaults();}
@@ -131,12 +132,40 @@ function updatePolarAlignment(data){
  data.procedureVersion=5;
  return true;
 }
+function updateGuidingProcedure(data){
+ if(data.procedureVersion>=6)return false;
+ const titles=["Run PHD2 Calibration Assistant","Run Guiding Assistant","Run Calibration Assistant again"];
+ function updateList(list,isSession=false){
+  if(!list.some(step=>step.title==="Polar Align with NINA TPPA"))return;
+  const revised=titles.map(title=>{
+   const index=list.findIndex(step=>step.title===title);
+   if(index>=0)return list.splice(index,1)[0];
+   const [,description]=startup.find(item=>item[0]===title);
+   return isSession?{title,description,completedAt:null}:{title,description};
+  });
+  for(const title of ["Start PHD2","Check guiding calibration"]){
+   const index=list.findIndex(step=>step.title===title);
+   if(index>=0)list.splice(index,1);
+  }
+  const position=list.findIndex(step=>step.title==="Polar Align with NINA TPPA");
+  list.splice(position+1,0,...revised);
+ }
+ data.profiles.forEach(profile=>updateList(profile.startup));
+ if(data.active?.procedure==="startup"){
+  updateList(data.active.steps,true);
+  const next=data.active.steps.findIndex(step=>!step.completedAt);
+  data.active.index=next===-1?data.active.steps.length:next;
+ }
+ data.procedureVersion=6;
+ return true;
+}
 function migrateProcedures(data){
  const sequenceChanged=updateStartupSequence(data);
  const ninaChanged=updateNinaInstruction(data);
  const focusingChanged=updateFocusingProcedure(data);
  const polarAlignmentChanged=updatePolarAlignment(data);
- return sequenceChanged||ninaChanged||focusingChanged||polarAlignmentChanged;
+ const guidingChanged=updateGuidingProcedure(data);
+ return sequenceChanged||ninaChanged||focusingChanged||polarAlignmentChanged||guidingChanged;
 }
 if(migrateProcedures(state))save();
 let view="home", profileIndex=0, procedure="startup", showList=false;
