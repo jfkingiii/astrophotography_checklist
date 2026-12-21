@@ -3,10 +3,12 @@ const startup = [
  ["Connect all cables","Check USB, 12V power, mount, guide camera, filter wheel, NiteCrawler and ETA connections."],
  ["Inspect cable routing","Check cable clearance through the mount's planned motion."],
  ["Check mechanical connections","Confirm equipment is secure, including counterweights."],
+ ["Remove dust cap","Confirm the optical path is clear."],
+ ["Extend dew shield","Extend and secure the dew shield."],
+ ["Balance mount","Check balance in right ascension and declination with the imaging equipment installed."],
  ["Power on equipment","Power on the equipment required for this session."],
  ["Start iOptron Commander","Verify mount connection."],
  ["Start NINA","Connect the equipment profile."],
- ["Remove dust cap","Confirm the optical path is clear."],
  ["Turn on dew heater","Check power and controller settings."],
  ["Check camera cooling","Verify the target temperature is reached."],
  ["Check polar alignment","Verify alignment before imaging."],
@@ -32,11 +34,36 @@ const shutdown = [
 ];
 function steps(items){return items.map(([title,description])=>({title,description}));}
 function defaults(){
- return {profiles:["Stellarvue","Takahashi","C8"].map(name=>({name,startup:steps(startup),shutdown:steps(shutdown)})),active:null,history:[],night:false};
+ return {profiles:["Stellarvue","Takahashi","C8"].map(name=>({name,startup:steps(startup),shutdown:steps(shutdown)})),active:null,history:[],night:false,procedureVersion:2};
 }
 let state;
 try{state=JSON.parse(localStorage.getItem(STORAGE)) || defaults();}
 catch{state=defaults();}
+function updateStartupSequence(data){
+ if(data.procedureVersion>=2)return false;
+ function updateList(list,isSession=false){
+  const mechanicalIndex=list.findIndex(step=>step.title==="Check mechanical connections");
+  if(mechanicalIndex<0)return;
+  const required=["Remove dust cap","Extend dew shield","Balance mount"];
+  const moved=required.map(title=>{
+   const existingIndex=list.findIndex(step=>step.title===title);
+   if(existingIndex>=0)return list.splice(existingIndex,1)[0];
+   const [,description]=startup.find(item=>item[0]===title);
+   return isSession?{title,description,completedAt:null}:{title,description};
+  });
+  const position=list.findIndex(step=>step.title==="Check mechanical connections");
+  list.splice(position+1,0,...moved);
+ }
+ data.profiles.forEach(profile=>updateList(profile.startup));
+ if(data.active?.procedure==="startup"){
+  updateList(data.active.steps,true);
+  const next=data.active.steps.findIndex(step=>!step.completedAt);
+  data.active.index=next===-1?data.active.steps.length:next;
+ }
+ data.procedureVersion=2;
+ return true;
+}
+if(updateStartupSequence(state))save();
 let view="home", profileIndex=0, procedure="startup", showList=false;
 const app=document.querySelector("#app");
 const escapeHtml=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -106,7 +133,7 @@ app.addEventListener("change",async e=>{
  if(t.id==="profile"||t.id==="procedure"){readEditor();if(t.id==="profile")profileIndex=Number(t.value);else procedure=t.value;render();}
  if(t.dataset.field)readEditor();
  if(t.id==="import"&&t.files[0]){
-  try{const data=JSON.parse(await t.files[0].text());if(!validBackup(data))throw Error("Invalid backup");if(confirm("Replace current checklists and history with this backup?")){state=data;profileIndex=0;save();render();}}
+  try{const data=JSON.parse(await t.files[0].text());if(!validBackup(data))throw Error("Invalid backup");if(confirm("Replace current checklists and history with this backup?")){state=data;updateStartupSequence(state);profileIndex=0;save();render();}}
   catch(err){alert("Could not restore backup: "+err.message);}
  }
 });
