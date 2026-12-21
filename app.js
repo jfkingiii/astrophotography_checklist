@@ -8,7 +8,7 @@ const startup = [
  ["Balance mount","Check balance in right ascension and declination with the imaging equipment installed."],
  ["Power on equipment","Power on the equipment required for this session."],
  ["Start iOptron Commander","Verify mount connection."],
- ["Start NINA","Connect the equipment profile."],
+ ["Start NINA","Start NINA, press Connect All, and verify all equipment connects."],
  ["Turn on dew heater","Check power and controller settings."],
  ["Check camera cooling","Verify the target temperature is reached."],
  ["Check polar alignment","Verify alignment before imaging."],
@@ -34,7 +34,7 @@ const shutdown = [
 ];
 function steps(items){return items.map(([title,description])=>({title,description}));}
 function defaults(){
- return {profiles:["Stellarvue","Takahashi","C8"].map(name=>({name,startup:steps(startup),shutdown:steps(shutdown)})),active:null,history:[],night:false,procedureVersion:2};
+ return {profiles:["Stellarvue","Takahashi","C8"].map(name=>({name,startup:steps(startup),shutdown:steps(shutdown)})),active:null,history:[],night:false,procedureVersion:3};
 }
 let state;
 try{state=JSON.parse(localStorage.getItem(STORAGE)) || defaults();}
@@ -63,7 +63,23 @@ function updateStartupSequence(data){
  data.procedureVersion=2;
  return true;
 }
-if(updateStartupSequence(state))save();
+function updateNinaInstruction(data){
+ if(data.procedureVersion>=3)return false;
+ const description=startup.find(([title])=>title==="Start NINA")[1];
+ function updateList(list){
+  list.filter(step=>step.title==="Start NINA").forEach(step=>{step.description=description;});
+ }
+ data.profiles.forEach(profile=>updateList(profile.startup));
+ if(data.active?.procedure==="startup")updateList(data.active.steps);
+ data.procedureVersion=3;
+ return true;
+}
+function migrateProcedures(data){
+ const sequenceChanged=updateStartupSequence(data);
+ const ninaChanged=updateNinaInstruction(data);
+ return sequenceChanged||ninaChanged;
+}
+if(migrateProcedures(state))save();
 let view="home", profileIndex=0, procedure="startup", showList=false;
 const app=document.querySelector("#app");
 const escapeHtml=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -133,7 +149,7 @@ app.addEventListener("change",async e=>{
  if(t.id==="profile"||t.id==="procedure"){readEditor();if(t.id==="profile")profileIndex=Number(t.value);else procedure=t.value;render();}
  if(t.dataset.field)readEditor();
  if(t.id==="import"&&t.files[0]){
-  try{const data=JSON.parse(await t.files[0].text());if(!validBackup(data))throw Error("Invalid backup");if(confirm("Replace current checklists and history with this backup?")){state=data;updateStartupSequence(state);profileIndex=0;save();render();}}
+  try{const data=JSON.parse(await t.files[0].text());if(!validBackup(data))throw Error("Invalid backup");if(confirm("Replace current checklists and history with this backup?")){state=data;migrateProcedures(state);profileIndex=0;save();render();}}
   catch(err){alert("Could not restore backup: "+err.message);}
  }
 });
