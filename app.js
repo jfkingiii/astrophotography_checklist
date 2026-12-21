@@ -9,10 +9,11 @@ const startup = [
  ["Power on equipment","Power on the equipment required for this session."],
  ["Start iOptron Commander","Verify mount connection."],
  ["Start NINA","Start NINA, press Connect All, and verify all equipment connects."],
+ ["Move EFW to an empty slot","Select an empty filter wheel slot."],
+ ["Focusing","Choose whether to focus in NINA or SharpCap."],
  ["Turn on dew heater","Check power and controller settings."],
  ["Check camera cooling","Verify the target temperature is reached."],
  ["Check polar alignment","Verify alignment before imaging."],
- ["Run autofocus","Inspect the autofocus result."],
  ["Start PHD2","Connect guiding equipment."],
  ["Check guiding calibration","Confirm suitable calibration and active guiding."],
  ["Check target and framing","Confirm target, rotation and framing."],
@@ -22,6 +23,25 @@ const startup = [
  ["Inspect first exposure","Review image quality and framing."],
  ["Verify unattended operation","Confirm sequence and equipment are operating as intended."]
 ];
+const focusPaths = {
+ nina: [
+  ["Slew and center a starfield","Slew to and center a suitable starfield."],
+  ["Run NINA autofocus","Run NINA autofocus and inspect the result."]
+ ],
+ sharpcap: [
+  ["Disconnect NINA","Disconnect equipment in NINA."],
+  ["Start SharpCap","Start SharpCap and connect to the equipment."],
+  ["Move focuser to starting position","For the reducer, use position 42470. For the flattener, use position 31460."],
+  ["Slew to a bright star","Center a bright star."],
+  ["Set zoom to Auto","Set SharpCap zoom to Auto."],
+  ["Place Bahtinov mask","Place the Bahtinov mask over the telescope aperture."],
+  ["Adjust focus manually","Adjust focus manually using the Bahtinov diffraction pattern."],
+  ["Use Bahtinov Mask focus assistant","Use the SharpCap Bahtinov Mask focus assistant to refine focus."],
+  ["REMOVE MASK","Remove the Bahtinov mask and confirm the telescope aperture is unobstructed."],
+  ["Close SharpCap","Close SharpCap."],
+  ["Reconnect NINA","Press Connect All in NINA and verify all equipment connects."]
+ ]
+};
 const shutdown = [
  ["Stop imaging sequence","Confirm exposures and file writes have finished."],
  ["Stop guiding","Stop PHD2 guiding."],
@@ -32,9 +52,9 @@ const shutdown = [
  ["Replace dust cap","Protect optics when appropriate."],
  ["Save session notes","Record issues and observations."]
 ];
-function steps(items){return items.map(([title,description])=>({title,description}));}
+function steps(items){return items.map(([title,description])=>title==="Focusing"?{title,description,kind:"focus"}:{title,description});}
 function defaults(){
- return {profiles:["Stellarvue","Takahashi","C8"].map(name=>({name,startup:steps(startup),shutdown:steps(shutdown)})),active:null,history:[],night:false,procedureVersion:3};
+ return {profiles:["Stellarvue","Takahashi","C8"].map(name=>({name,startup:steps(startup),shutdown:steps(shutdown)})),active:null,history:[],night:false,procedureVersion:4};
 }
 let state;
 try{state=JSON.parse(localStorage.getItem(STORAGE)) || defaults();}
@@ -74,10 +94,37 @@ function updateNinaInstruction(data){
  data.procedureVersion=3;
  return true;
 }
+function updateFocusingProcedure(data){
+ if(data.procedureVersion>=4)return false;
+ function updateList(list,isSession=false){
+  if(!list.some(step=>step.title==="Start NINA"))return;
+  const existingWheel=list.findIndex(step=>step.title==="Move EFW to an empty slot");
+  const wheel=existingWheel>=0?list.splice(existingWheel,1)[0]:{
+   title:"Move EFW to an empty slot",description:startup.find(([title])=>title==="Move EFW to an empty slot")[1]
+  };
+  const existingFocus=list.findIndex(step=>step.kind==="focus"||step.title==="Focusing"||step.title==="Run autofocus");
+  const focus=existingFocus>=0?list.splice(existingFocus,1)[0]:{};
+  Object.assign(focus,{title:"Focusing",description:"Choose whether to focus in NINA or SharpCap.",kind:"focus"});
+  if(isSession){
+   wheel.completedAt=wheel.completedAt||null;
+   focus.completedAt=null;
+  }
+  list.splice(list.findIndex(step=>step.title==="Start NINA")+1,0,wheel,focus);
+ }
+ data.profiles.forEach(profile=>updateList(profile.startup));
+ if(data.active?.procedure==="startup"){
+  updateList(data.active.steps,true);
+  const next=data.active.steps.findIndex(step=>!step.completedAt);
+  data.active.index=next===-1?data.active.steps.length:next;
+ }
+ data.procedureVersion=4;
+ return true;
+}
 function migrateProcedures(data){
  const sequenceChanged=updateStartupSequence(data);
  const ninaChanged=updateNinaInstruction(data);
- return sequenceChanged||ninaChanged;
+ const focusingChanged=updateFocusingProcedure(data);
+ return sequenceChanged||ninaChanged||focusingChanged;
 }
 if(migrateProcedures(state))save();
 let view="home", profileIndex=0, procedure="startup", showList=false;
@@ -104,6 +151,24 @@ function render(){
  if(view==="history") renderHistory();
  if(view==="settings") renderSettings();
 }
+function focusButtons(step){
+ const choices=[["nina","Focus in NINA"],["sharpcap","Focus in SharpCap"]];
+ return `<div class="stack focus-choices">${choices.map(([path,label])=>`<button class="primary big" data-action="choose-focus" data-path="${path}">${step.focusChoice===path?"&#10003; ":""}${label}</button>`).join("")}</div>`;
+}
+function chooseFocus(session,path){
+ const choice=session.steps[session.index];
+ if(choice?.kind!=="focus"||!Object.hasOwn(focusPaths,path))return false;
+ if(choice.focusChoice===path){session.index++;return true;}
+ const previous=session.steps.filter(step=>step.focusBranch);
+ if(previous.some(step=>step.completedAt)&&!confirm("Change focusing method? Progress for the previous focusing method will be cleared."))return false;
+ session.steps=session.steps.filter(step=>!step.focusBranch);
+ const branch=steps(focusPaths[path]).map(step=>({...step,focusBranch:path,completedAt:null}));
+ session.steps.splice(session.index+1,0,...branch);
+ choice.focusChoice=path;
+ choice.completedAt=new Date().toISOString();
+ session.index++;
+ return true;
+}
 function renderHome(){
  const s=state.active;
  if(!s){
@@ -113,12 +178,12 @@ function renderHome(){
  const count=s.steps.filter(x=>x.completedAt).length;
  const step=s.steps[s.index];
  app.innerHTML=`<div class="card"><div class="row"><strong>${escapeHtml(s.profile)} · ${escapeHtml(s.procedure)}</strong><span class="muted">${count} of ${s.steps.length} completed</span></div><progress value="${count}" max="${s.steps.length}"></progress>
- ${step?`<div class="step"><div class="muted">STEP ${s.index+1} OF ${s.steps.length}</div><h1>${escapeHtml(step.title)}</h1><p>${escapeHtml(step.description)}</p>${step.completedAt?`<p class="muted">Completed ${date(step.completedAt)}</p>`:""}</div><button class="primary big" data-action="complete">${step.completedAt?"✓ Completed — Continue":"OK — Completed"}</button><div class="row"><button data-action="back" ${s.index===0?"disabled":""}>Back</button><button data-action="toggle-list">${showList?"Hide checklist":"View checklist"}</button></div>`:`<div class="step"><h1>Checklist complete</h1><p>All steps acknowledged.</p></div><label>Session notes<textarea id="session-notes"></textarea></label><button class="primary big" data-action="finish">Save session</button><button data-action="back">Back</button>`}
+ ${step?`<div class="step"><div class="muted">STEP ${s.index+1} OF ${s.steps.length}</div><h1>${escapeHtml(step.title)}</h1><p>${escapeHtml(step.description)}</p>${step.completedAt?`<p class="muted">Completed ${date(step.completedAt)}</p>`:""}</div>${step.kind==="focus"?focusButtons(step):`<button class="primary big" data-action="complete">${step.completedAt?"✓ Completed — Continue":"OK — Completed"}</button>`}<div class="row"><button data-action="back" ${s.index===0?"disabled":""}>Back</button><button data-action="toggle-list">${showList?"Hide checklist":"View checklist"}</button></div>`:`<div class="step"><h1>Checklist complete</h1><p>All steps acknowledged.</p></div><label>Session notes<textarea id="session-notes"></textarea></label><button class="primary big" data-action="finish">Save session</button><button data-action="back">Back</button>`}
  ${showList?`<ol>${s.steps.map((x,i)=>`<li class="${x.completedAt?"completed":i===s.index?"current":""}">${escapeHtml(x.title)}</li>`).join("")}</ol>`:""}</div><div class="row"><button class="quiet" data-action="restart">Start Over</button><button class="quiet" data-action="cancel">End session early</button></div><p class="muted">Progress is saved on this device after every step.</p>`;
 }
 function renderEditor(){
  const list=state.profiles[profileIndex][procedure];
- app.innerHTML=`<div class="card"><h1>Edit checklists</h1>${selector()}<p class="muted">Review and customize the starter procedures for each equipment profile.</p><div id="items">${list.map((s,i)=>`<div class="editor-item stack"><label>Step ${i+1}<input data-field="title" data-index="${i}" value="${escapeHtml(s.title)}"></label><label>Instructions<textarea data-field="description" data-index="${i}">${escapeHtml(s.description)}</textarea></label><div class="row"><button data-action="up" data-index="${i}" ${i===0?"disabled":""}>↑ Move up</button><button data-action="down" data-index="${i}" ${i===list.length-1?"disabled":""}>↓ Move down</button><button data-action="remove" data-index="${i}">Delete</button></div></div>`).join("")}</div><div class="row"><button data-action="add">+ Add step</button><button class="primary" data-action="save-editor">Save changes</button></div></div>`;
+ app.innerHTML=`<div class="card"><h1>Edit checklists</h1>${selector()}<p class="muted">Review and customize the starter procedures for each equipment profile.</p><div id="items">${list.map((s,i)=>`<div class="editor-item stack"><label>Step ${i+1}<input data-field="title" data-index="${i}" value="${escapeHtml(s.title)}"></label>${s.kind==="focus"?"<p class=\"muted\">This step lets you choose NINA or SharpCap during the session.</p>":""}<label>Instructions<textarea data-field="description" data-index="${i}">${escapeHtml(s.description)}</textarea></label><div class="row"><button data-action="up" data-index="${i}" ${i===0?"disabled":""}>↑ Move up</button><button data-action="down" data-index="${i}" ${i===list.length-1?"disabled":""}>↓ Move down</button><button data-action="remove" data-index="${i}">Delete</button></div></div>`).join("")}</div><div class="row"><button data-action="add">+ Add step</button><button class="primary" data-action="save-editor">Save changes</button></div></div>`;
 }
 function renderHistory(){
  app.innerHTML=`<div class="card"><h1>Session history</h1>${state.history.length?state.history.slice().reverse().map(s=>`<details class="history-item"><summary>${escapeHtml(s.profile)} · ${escapeHtml(s.procedure)} · ${date(s.endedAt)} — ${s.steps.filter(x=>x.completedAt).length}/${s.steps.length}</summary><p>${escapeHtml(s.notes||"")}</p><ol>${s.steps.map(x=>`<li>${escapeHtml(x.title)} — ${x.completedAt?date(x.completedAt):"Incomplete"}</li>`).join("")}</ol></details>`).join(""):"<p class='muted'>Completed sessions will appear here.</p>"}</div>`;
@@ -163,7 +228,8 @@ app.addEventListener("click",e=>{
  case "start":
   if(!list.length||list.some(x=>!x.title.trim())){alert("Add a title for every checklist step before starting.");return;}
   state.active={profile:state.profiles[profileIndex].name,procedure,startedAt:new Date().toISOString(),index:0,steps:list.map(x=>({...x,completedAt:null}))};break;
- case "complete":if(!s.steps[s.index].completedAt)s.steps[s.index].completedAt=new Date().toISOString();s.index++;break;
+ case "choose-focus":if(!chooseFocus(s,b.dataset.path))return;break;
+ case "complete":if(s.steps[s.index].kind==="focus")return;if(!s.steps[s.index].completedAt)s.steps[s.index].completedAt=new Date().toISOString();s.index++;break;
  case "back":if(s.index>0)s.index--;break;
  case "toggle-list":showList=!showList;break;
  case "finish":finish(document.querySelector("#session-notes").value);return;
@@ -171,7 +237,8 @@ app.addEventListener("click",e=>{
   if(!confirm("Start over from step 1? Current session progress will be cleared."))return;
   s.index=0;
   s.startedAt=new Date().toISOString();
-  s.steps.forEach(step=>{step.completedAt=null;});
+  s.steps=s.steps.filter(step=>!step.focusBranch);
+  s.steps.forEach(step=>{step.completedAt=null;delete step.focusChoice;});
   showList=false;
   break;
  case "cancel":if(confirm("End this session and save its partial progress to history?"))finish("Session ended early.");return;

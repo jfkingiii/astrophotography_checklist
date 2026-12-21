@@ -10,7 +10,7 @@ Double-click Start-Checklist.cmd, or run the following from this directory:
 
 Open http://localhost:8765 in your browser. Python 3 is the only development prerequisite. The app has no third-party JavaScript dependencies.
 
-The checklist includes the 19 startup steps from the source PDF. The additional profiles initially share these steps, and the shutdown checklist is a proposed starter procedure. Review and adapt the procedures for your equipment before using them.
+The startup checklist incorporates the source PDF and subsequent refinements, including selectable NINA and SharpCap focusing procedures. The additional profiles initially share these steps, and the shutdown checklist is a proposed starter procedure. Review and adapt the procedures for your equipment before using them.
 
 The app saves data in browser local storage. Export a JSON backup in Settings to transfer data to another device or keep a backup. Restore replaces the existing data.
 
