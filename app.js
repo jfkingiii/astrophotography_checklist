@@ -17,7 +17,13 @@ const startup = [
  ["Run PHD2 Calibration Assistant","Open PHD2, connect guiding equipment if needed, and run Calibration Assistant."],
  ["Run Guiding Assistant","Run PHD2 Guiding Assistant and review its results."],
  ["Run Calibration Assistant again","Run PHD2 Calibration Assistant again after Guiding Assistant. Confirm calibration completes."],
- ["Check target and framing","Confirm target, rotation and framing."],
+ ["Select target","Select your imaging target in NINA."],
+ ["Check Framing Assistant catalog","Verify the Framing Assistant is set to Local Catalog."],
+ ["Set for Framing Assistant","Select Set for Framing Assistant for the target."],
+ ["Choose framing","Choose the desired framing, then select Slew, Center and Rotate."],
+ ["Switch to narrowband filter if needed","If imaging in narrowband, select the desired narrowband filter. Otherwise continue."],
+ ["Run Hocus Focus","Run Hocus Focus and review the tilt measurement."],
+ ["Evaluate tilt","Is the measured tilt acceptable?", "tilt"],
  ["Check imaging sequence","Review exposure, filter, count and sequence settings."],
  ["Check meridian flip","Verify the planned flip and cable clearance."],
  ["Start imaging sequence","Start the approved sequence."],
@@ -53,9 +59,16 @@ const shutdown = [
  ["Replace dust cap","Protect optics when appropriate."],
  ["Save session notes","Record issues and observations."]
 ];
-function steps(items){return items.map(([title,description])=>title==="Focusing"?{title,description,kind:"focus"}:{title,description});}
+function steps(items){
+ return items.map(([title,description,kind])=>{
+  const step={title,description};
+  if(kind)step.kind=kind;
+  else if(title==="Focusing")step.kind="focus";
+  return step;
+ });
+}
 function defaults(){
- return {profiles:["Stellarvue","Takahashi","C8"].map(name=>({name,startup:steps(startup),shutdown:steps(shutdown)})),active:null,history:[],night:false,procedureVersion:6};
+ return {profiles:["Stellarvue","Takahashi","C8"].map(name=>({name,startup:steps(startup),shutdown:steps(shutdown)})),active:null,history:[],night:false,procedureVersion:7};
 }
 let state;
 try{state=JSON.parse(localStorage.getItem(STORAGE)) || defaults();}
@@ -159,13 +172,43 @@ function updateGuidingProcedure(data){
  data.procedureVersion=6;
  return true;
 }
+function updateFramingAndTilt(data){
+ if(data.procedureVersion>=7)return false;
+ const titles=["Select target","Check Framing Assistant catalog","Set for Framing Assistant","Choose framing","Switch to narrowband filter if needed","Run Hocus Focus","Evaluate tilt"];
+ function updateList(list,isSession=false){
+  if(!list.some(step=>step.title==="Run Calibration Assistant again"))return;
+  const revised=titles.map(title=>{
+   const index=list.findIndex(step=>step.title===title);
+   if(index>=0){
+    const existing=list.splice(index,1)[0];
+    if(title==="Evaluate tilt")existing.kind="tilt";
+    return existing;
+   }
+   const [step]=steps([startup.find(item=>item[0]===title)]);
+   return isSession?{...step,completedAt:null}:step;
+  });
+  const oldIndex=list.findIndex(step=>step.title==="Check target and framing");
+  if(oldIndex>=0)list.splice(oldIndex,1);
+  const position=list.findIndex(step=>step.title==="Run Calibration Assistant again");
+  list.splice(position+1,0,...revised);
+ }
+ data.profiles.forEach(profile=>updateList(profile.startup));
+ if(data.active?.procedure==="startup"){
+  updateList(data.active.steps,true);
+  const next=data.active.steps.findIndex(step=>!step.completedAt);
+  data.active.index=next===-1?data.active.steps.length:next;
+ }
+ data.procedureVersion=7;
+ return true;
+}
 function migrateProcedures(data){
  const sequenceChanged=updateStartupSequence(data);
  const ninaChanged=updateNinaInstruction(data);
  const focusingChanged=updateFocusingProcedure(data);
  const polarAlignmentChanged=updatePolarAlignment(data);
  const guidingChanged=updateGuidingProcedure(data);
- return sequenceChanged||ninaChanged||focusingChanged||polarAlignmentChanged||guidingChanged;
+ const framingChanged=updateFramingAndTilt(data);
+ return sequenceChanged||ninaChanged||focusingChanged||polarAlignmentChanged||guidingChanged||framingChanged;
 }
 if(migrateProcedures(state))save();
 let view="home", profileIndex=0, procedure="startup", showList=false;
@@ -210,6 +253,28 @@ function chooseFocus(session,path){
  session.index++;
  return true;
 }
+function tiltButtons(step){
+ if(step.completedAt){
+  return `<button class="primary big" data-action="complete">Completed: ${step.tiltChoice==="repeat"?"adjust ETA and repeat":"tilt acceptable"} &mdash; Continue</button>`;
+ }
+ return `<div class="stack"><button class="primary big" data-action="tilt-acceptable">Tilt acceptable</button><button class="primary big" data-action="tilt-repeat">Adjust ETA and repeat Hocus Focus</button></div>`;
+}
+function resolveTilt(session,decision){
+ const choice=session.steps[session.index];
+ if(choice?.kind!=="tilt"||choice.completedAt)return false;
+ if(decision==="repeat"){
+  const repeat=steps([
+   ["Adjust ETA","Adjust ETA based on the Hocus Focus tilt measurements."],
+   ["Run Hocus Focus","Repeat Hocus Focus and review the new tilt measurement."],
+   ["Evaluate tilt","Is the measured tilt acceptable?","tilt"]
+  ]).map(step=>({...step,tiltLoop:true,completedAt:null}));
+  session.steps.splice(session.index+1,0,...repeat);
+ }
+ choice.tiltChoice=decision;
+ choice.completedAt=new Date().toISOString();
+ session.index++;
+ return true;
+}
 function renderHome(){
  const s=state.active;
  if(!s){
@@ -219,7 +284,7 @@ function renderHome(){
  const count=s.steps.filter(x=>x.completedAt).length;
  const step=s.steps[s.index];
  app.innerHTML=`<div class="card"><div class="row"><strong>${escapeHtml(s.profile)} · ${escapeHtml(s.procedure)}</strong><span class="muted">${count} of ${s.steps.length} completed</span></div><progress value="${count}" max="${s.steps.length}"></progress>
- ${step?`<div class="step"><div class="muted">STEP ${s.index+1} OF ${s.steps.length}</div><h1>${escapeHtml(step.title)}</h1><p>${escapeHtml(step.description)}</p>${step.completedAt?`<p class="muted">Completed ${date(step.completedAt)}</p>`:""}</div>${step.kind==="focus"?focusButtons(step):`<button class="primary big" data-action="complete">${step.completedAt?"✓ Completed — Continue":"OK — Completed"}</button>`}<div class="row"><button data-action="back" ${s.index===0?"disabled":""}>Back</button><button data-action="toggle-list">${showList?"Hide checklist":"View checklist"}</button></div>`:`<div class="step"><h1>Checklist complete</h1><p>All steps acknowledged.</p></div><label>Session notes<textarea id="session-notes"></textarea></label><button class="primary big" data-action="finish">Save session</button><button data-action="back">Back</button>`}
+ ${step?`<div class="step"><div class="muted">STEP ${s.index+1} OF ${s.steps.length}</div><h1>${escapeHtml(step.title)}</h1><p>${escapeHtml(step.description)}</p>${step.completedAt?`<p class="muted">Completed ${date(step.completedAt)}</p>`:""}</div>${step.kind==="focus"?focusButtons(step):step.kind==="tilt"?tiltButtons(step):`<button class="primary big" data-action="complete">${step.completedAt?"✓ Completed — Continue":"OK — Completed"}</button>`}<div class="row"><button data-action="back" ${s.index===0?"disabled":""}>Back</button><button data-action="toggle-list">${showList?"Hide checklist":"View checklist"}</button></div>`:`<div class="step"><h1>Checklist complete</h1><p>All steps acknowledged.</p></div><label>Session notes<textarea id="session-notes"></textarea></label><button class="primary big" data-action="finish">Save session</button><button data-action="back">Back</button>`}
  ${showList?`<ol>${s.steps.map((x,i)=>`<li class="${x.completedAt?"completed":i===s.index?"current":""}">${escapeHtml(x.title)}</li>`).join("")}</ol>`:""}</div><div class="row"><button class="quiet" data-action="restart">Start Over</button><button class="quiet" data-action="cancel">End session early</button></div><p class="muted">Progress is saved on this device after every step.</p>`;
 }
 function renderEditor(){
@@ -270,7 +335,9 @@ app.addEventListener("click",e=>{
   if(!list.length||list.some(x=>!x.title.trim())){alert("Add a title for every checklist step before starting.");return;}
   state.active={profile:state.profiles[profileIndex].name,procedure,startedAt:new Date().toISOString(),index:0,steps:list.map(x=>({...x,completedAt:null}))};break;
  case "choose-focus":if(!chooseFocus(s,b.dataset.path))return;break;
- case "complete":if(s.steps[s.index].kind==="focus")return;if(!s.steps[s.index].completedAt)s.steps[s.index].completedAt=new Date().toISOString();s.index++;break;
+ case "tilt-acceptable":if(!resolveTilt(s,"acceptable"))return;break;
+ case "tilt-repeat":if(!resolveTilt(s,"repeat"))return;break;
+ case "complete":if(s.steps[s.index].kind==="focus"||s.steps[s.index].kind==="tilt"&&!s.steps[s.index].completedAt)return;if(!s.steps[s.index].completedAt)s.steps[s.index].completedAt=new Date().toISOString();s.index++;break;
  case "back":if(s.index>0)s.index--;break;
  case "toggle-list":showList=!showList;break;
  case "finish":finish(document.querySelector("#session-notes").value);return;
@@ -278,8 +345,8 @@ app.addEventListener("click",e=>{
   if(!confirm("Start over from step 1? Current session progress will be cleared."))return;
   s.index=0;
   s.startedAt=new Date().toISOString();
-  s.steps=s.steps.filter(step=>!step.focusBranch);
-  s.steps.forEach(step=>{step.completedAt=null;delete step.focusChoice;});
+  s.steps=s.steps.filter(step=>!step.focusBranch&&!step.tiltLoop);
+  s.steps.forEach(step=>{step.completedAt=null;delete step.focusChoice;delete step.tiltChoice;});
   showList=false;
   break;
  case "cancel":if(confirm("End this session and save its partial progress to history?"))finish("Session ended early.");return;
